@@ -1,0 +1,170 @@
+"""
+sentiment_analyzer.py
+Core NLP engine for real-time sentiment classification.
+Classifies text as Positive, Negative, or Neutral using a
+lexicon-based approach with preprocessing pipeline.
+"""
+
+import re
+import string
+from dataclasses import dataclass
+
+
+# ── Lexicon ───────────────────────────────────────────────────────────────────
+POSITIVE_WORDS = {
+    "good", "great", "excellent", "amazing", "awesome", "fantastic",
+    "wonderful", "brilliant", "superb", "outstanding", "love", "best",
+    "perfect", "happy", "enjoy", "nice", "helpful", "recommend",
+    "impressive", "pleased", "delighted", "satisfied", "fast", "clean",
+    "easy", "friendly", "reliable", "quality", "beautiful", "smooth",
+    "effective", "efficient", "affordable", "value", "exceptional",
+}
+
+NEGATIVE_WORDS = {
+    "bad", "terrible", "awful", "horrible", "poor", "worst", "hate",
+    "disappointing", "disappointing", "useless", "broken", "slow",
+    "expensive", "ugly", "difficult", "frustrating", "annoying",
+    "unreliable", "defective", "waste", "rude", "dirty", "noisy",
+    "painful", "failure", "crash", "problem", "issue", "error",
+    "buggy", "faulty", "damaged", "regret", "angry", "upset",
+}
+
+NEGATION_WORDS = {"not", "never", "no", "neither", "nor", "barely", "hardly"}
+
+INTENSIFIERS = {
+    "very": 1.5, "extremely": 2.0, "absolutely": 2.0,
+    "totally": 1.5, "really": 1.3, "quite": 1.2, "so": 1.3,
+}
+
+
+# ── Data Types ────────────────────────────────────────────────────────────────
+@dataclass
+class SentimentResult:
+    text: str
+    cleaned_text: str
+    label: str          # Positive / Negative / Neutral
+    score: float        # -1.0 (most negative) to +1.0 (most positive)
+    confidence: str     # High / Medium / Low
+    word_count: int
+    sentiment_words: list
+
+
+# ── Preprocessing ─────────────────────────────────────────────────────────────
+def preprocess(text: str) -> str:
+    """Lowercase, strip URLs, punctuation, and extra whitespace."""
+    text = text.lower()
+    text = re.sub(r"http\S+|www\S+", "", text)
+    text = re.sub(r"[^a-z\s']", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def tokenize(text: str) -> list:
+    return text.split()
+
+
+# ── Scoring ───────────────────────────────────────────────────────────────────
+def score_tokens(tokens: list) -> tuple:
+    """
+    Walk tokens with a sliding window to handle negation and intensifiers.
+    Returns (score, list_of_sentiment_words_found).
+    """
+    score = 0.0
+    found = []
+    i = 0
+    while i < len(tokens):
+        word = tokens[i]
+        multiplier = 1.0
+
+        # Look back for negation (within 2 words)
+        negated = any(tokens[max(0, i-2):i][j] in NEGATION_WORDS
+                      for j in range(len(tokens[max(0, i-2):i])))
+
+        # Look back for intensifier (within 1 word)
+        if i > 0 and tokens[i-1] in INTENSIFIERS:
+            multiplier = INTENSIFIERS[tokens[i-1]]
+
+        if word in POSITIVE_WORDS:
+            delta = 1.0 * multiplier
+            score += -delta if negated else delta
+            found.append(("+" if not negated else "-", word))
+        elif word in NEGATIVE_WORDS:
+            delta = 1.0 * multiplier
+            score += delta if negated else -delta
+            found.append(("-" if not negated else "+", word))
+
+        i += 1
+
+    return score, found
+
+
+# ── Classifier ────────────────────────────────────────────────────────────────
+def classify(score: float, found: list) -> tuple:
+    """Determine label and confidence from score."""
+    abs_score = abs(score)
+
+    if score > 0.3:
+        label = "Positive"
+    elif score < -0.3:
+        label = "Negative"
+    else:
+        label = "Neutral"
+
+    if abs_score >= 2.0:
+        confidence = "High"
+    elif abs_score >= 0.8:
+        confidence = "Medium"
+    else:
+        confidence = "Low"
+
+    return label, confidence
+
+
+# ── Public API ────────────────────────────────────────────────────────────────
+def analyze(text: str) -> SentimentResult:
+    """Analyze a single piece of text. Returns a SentimentResult."""
+    if not text or not text.strip():
+        return SentimentResult(
+            text=text, cleaned_text="", label="Neutral",
+            score=0.0, confidence="Low", word_count=0, sentiment_words=[]
+        )
+
+    cleaned = preprocess(text)
+    tokens = tokenize(cleaned)
+    score, found = score_tokens(tokens)
+
+    # Normalize by word count to avoid length bias
+    if tokens:
+        normalized_score = score / max(len(tokens) ** 0.5, 1)
+    else:
+        normalized_score = 0.0
+
+    label, confidence = classify(normalized_score, found)
+
+    return SentimentResult(
+        text=text,
+        cleaned_text=cleaned,
+        label=label,
+        score=round(normalized_score, 4),
+        confidence=confidence,
+        word_count=len(tokens),
+        sentiment_words=found,
+    )
+
+
+if __name__ == "__main__":
+    samples = [
+        "This product is absolutely amazing and very fast!",
+        "Terrible experience, the service was awful and slow.",
+        "It was okay, nothing special.",
+        "I do not recommend this at all, very disappointing.",
+        "Excellent quality and really affordable price.",
+        "The app keeps crashing and the support is useless.",
+    ]
+
+    print(f"{'Text':<55} {'Label':<10} {'Score':>7} {'Confidence'}")
+    print("-" * 90)
+    for t in samples:
+        r = analyze(t)
+        preview = t[:52] + "..." if len(t) > 52 else t
+        print(f"{preview:<55} {r.label:<10} {r.score:>7.4f} {r.confidence}")

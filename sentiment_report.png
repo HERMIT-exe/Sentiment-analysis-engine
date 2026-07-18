@@ -1,0 +1,101 @@
+"""
+visualize.py
+Generates a 4-panel sentiment analytics report from processed output CSV.
+Saves to outputs/sentiment_report.png
+"""
+
+import os
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.gridspec as gridspec
+import seaborn as sns
+
+os.makedirs("outputs", exist_ok=True)
+
+sns.set_theme(style="whitegrid")
+COLORS = {"Positive": "#2ecc71", "Neutral": "#f5a623", "Negative": "#e94560"}
+plt.rcParams.update({"font.family": "DejaVu Sans", "axes.titleweight": "bold"})
+
+
+def load(path="data/reviews_output.csv") -> pd.DataFrame:
+    return pd.read_csv(path)
+
+
+def plot(df: pd.DataFrame):
+    fig = plt.figure(figsize=(16, 10), facecolor="#f8f9fa")
+    fig.suptitle("Sentiment Analysis Report", fontsize=18, fontweight="bold",
+                 color="#1a1a2e", y=0.98)
+
+    gs = gridspec.GridSpec(2, 2, figure=fig, hspace=0.4, wspace=0.35)
+    ax1 = fig.add_subplot(gs[0, 0])
+    ax2 = fig.add_subplot(gs[0, 1])
+    ax3 = fig.add_subplot(gs[1, 0])
+    ax4 = fig.add_subplot(gs[1, 1])
+
+    # Plot 1: Overall sentiment distribution (donut)
+    counts = df["sentiment"].value_counts()
+    wedge_colors = [COLORS.get(s, "#999") for s in counts.index]
+    wedges, texts, autotexts = ax1.pie(
+        counts, labels=counts.index, autopct="%1.1f%%",
+        colors=wedge_colors, startangle=140,
+        wedgeprops=dict(width=0.55, edgecolor="white", linewidth=2)
+    )
+    for at in autotexts:
+        at.set_fontweight("bold")
+    ax1.set_title("Overall Sentiment Distribution")
+
+    # Plot 2: Sentiment by category (grouped bar)
+    cat_sent = df.groupby(["category", "sentiment"]).size().unstack(fill_value=0)
+    for col in ["Positive", "Neutral", "Negative"]:
+        if col not in cat_sent.columns:
+            cat_sent[col] = 0
+    cat_sent[["Positive", "Neutral", "Negative"]].plot(
+        kind="bar", ax=ax2, color=[COLORS["Positive"], COLORS["Neutral"], COLORS["Negative"]],
+        edgecolor="white", width=0.7
+    )
+    ax2.set_title("Sentiment by Category")
+    ax2.set_xlabel("")
+    ax2.tick_params(axis="x", rotation=25)
+    ax2.legend(title="Sentiment", fontsize=8)
+
+    # Plot 3: Score distribution (histogram per label)
+    for label, color in COLORS.items():
+        subset = df[df["sentiment"] == label]["score"]
+        if len(subset) > 0:
+            ax3.hist(subset, bins=12, alpha=0.6, color=color, label=label, edgecolor="white")
+    ax3.axvline(0, color="gray", linestyle="--", alpha=0.6)
+    ax3.set_title("Score Distribution by Sentiment")
+    ax3.set_xlabel("Sentiment Score")
+    ax3.set_ylabel("Count")
+    ax3.legend()
+
+    # Plot 4: Avg score per category (horizontal bar)
+    avg_scores = df.groupby("category")["score"].mean().sort_values()
+    bar_colors = [COLORS["Positive"] if s > 0.1 else
+                  COLORS["Negative"] if s < -0.1 else
+                  COLORS["Neutral"] for s in avg_scores]
+    ax4.barh(avg_scores.index, avg_scores.values, color=bar_colors, edgecolor="white")
+    ax4.axvline(0, color="gray", linestyle="--", alpha=0.6)
+    ax4.set_title("Average Sentiment Score by Category")
+    ax4.set_xlabel("Avg Score")
+    for i, (cat, val) in enumerate(avg_scores.items()):
+        ax4.text(val + (0.005 if val >= 0 else -0.005), i,
+                 f"{val:.3f}", va="center",
+                 ha="left" if val >= 0 else "right", fontsize=8)
+
+    fig.text(0.5, 0.01,
+             f"Total reviews: {len(df)} | "
+             f"Positive: {(df['sentiment']=='Positive').sum()} | "
+             f"Neutral: {(df['sentiment']=='Neutral').sum()} | "
+             f"Negative: {(df['sentiment']=='Negative').sum()}",
+             ha="center", fontsize=8, color="gray")
+
+    plt.savefig("outputs/sentiment_report.png", dpi=150, bbox_inches="tight",
+                facecolor="#f8f9fa")
+    print("Report saved → outputs/sentiment_report.png")
+    plt.close()
+
+
+if __name__ == "__main__":
+    df = load()
+    plot(df)
